@@ -72,12 +72,36 @@ class AppleCMSClient(
         for (candidate in source.allCandidateURLs.take(2)) {
             val url = buildUrl(candidate, mapOf("ac" to "detail", "wd" to query, "pg" to page.toString())) ?: continue
             try {
-                return fetchVideos(url, source, fast = true)
+                val items = fetchVideos(url, source, fast = true)
+                return items.filter { matchesSearchQuery(it, query) }
             } catch (t: Throwable) {
                 lastError = t
             }
         }
         throw lastError ?: IllegalStateException("搜尋失敗")
+    }
+
+    suspend fun findAlternativeSources(
+        title: String,
+        sources: List<VideoSource>,
+        excludingSourceId: String? = null
+    ): List<VideoItem> {
+        val trimmed = title.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val candidates = sources.filter { it.id != excludingSourceId }.take(15)
+        if (candidates.isEmpty()) return emptyList()
+
+        val found = coroutineScope {
+            candidates.map { src ->
+                async(Dispatchers.IO) {
+                    val items = runCatching { search(src, trimmed) }.getOrDefault(emptyList())
+                    val best = items.firstOrNull { isSameTitle(it.title, trimmed) && it.playGroups.isNotEmpty() }
+                        ?: items.firstOrNull { matchesSearchQuery(it, trimmed) && it.playGroups.isNotEmpty() }
+                    best
+                }
+            }.awaitAll().filterNotNull()
+        }
+        return found.sortedByDescending { searchRelevanceScore(it, trimmed) }
     }
 
     fun searchStream(sources: List<VideoSource>, query: String): Flow<Pair<String, List<VideoItem>>> = channelFlow {
@@ -397,6 +421,95 @@ class AppleCMSClient(
                 AggregatedVideo(normalizedTitle = key, primary = primary, variants = variants)
             }
             return sortAggregated(aggregated, ExploreSortOrder.LATEST)
+        }
+
+        fun normalizeSearchText(text: String): String {
+            var s = text
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                s = runCatching {
+                    android.icu.text.Transliterator.getInstance("Traditional-Simplified").transliterate(s)
+                }.getOrDefault(s)
+            }
+            return s.lowercase().filter { it.isLetterOrDigit() }
+        }
+
+        fun isSameTitle(a: String, b: String): Boolean {
+            val na = normalizeSearchText(a)
+            val nb = normalizeSearchText(b)
+            return na.isNotEmpty() && na == nb
+        }
+
+        fun matchesSearchQuery(item: VideoItem, query: String): Boolean {
+            val nq = normalizeSearchText(query)
+            if (nq.isEmpty()) return true
+
+            val titleNorm = normalizeSearchText(item.title)
+            if (titleNorm.contains(nq) || nq.contains(titleNorm)) return true
+
+            val tokens = query
+                .split(Regex("[\\s·・:：\\-—_/,，。!！?？()（）\\[\\]【】]+"))
+                .map { normalizeSearchText(it) }
+                .filter { it.isNotEmpty() }
+            if (tokens.size > 1 && tokens.all { titleNorm.contains(it) }) return true
+
+            val actorsNorm = normalizeSearchText(item.actors.orEmpty())
+            val directorNorm = normalizeSearchText(item.director.orEmpty())
+            if (nq.length >= 2 && (actorsNorm.contains(nq) || directorNorm.contains(nq))) return true
+
+            if (nq.length >= 2) {
+                val qChars = nq.toSet()
+                val tChars = titleNorm.toSet()
+                val overlap = qChars.count { it in tChars }
+                if (overlap.toDouble() / qChars.size.toDouble() >= 0.72) return true
+            }
+            return false
+        }
+
+        fun searchRelevanceScore(item: VideoItem, query: String): Int {
+            val nq = normalizeSearchText(query)
+            if (nq.isEmpty()) return 0
+            val titleNorm = normalizeSearchText(item.title)
+            if (titleNorm == nq) return 1000
+            if (titleNorm.startsWith(nq)) return 850
+            if (titleNorm.contains(nq)) return 700
+            if (nq.contains(titleNorm) && titleNorm.length >= 2) return 550
+
+            val tokens = query
+                .split(Regex("[\\s·・:：\\-—_/,，。!！?？()（）\\[\\]【】]+"))
+                .map { normalizeSearchText(it) }
+                .filter { it.isNotEmpty() }
+            if (tokens.size > 1 && tokens.all { titleNorm.contains(it) }) return 500
+
+            val actorsNorm = normalizeSearchText(item.actors.orEmpty())
+            val directorNorm = normalizeSearchText(item.director.orEmpty())
+            if (actorsNorm.contains(nq) || directorNorm.contains(nq)) return 320
+
+            val qChars = nq.toSet()
+            val tChars = titleNorm.toSet()
+            val overlap = qChars.count { it in tChars }
+            return (overlap * 200) / maxOf(qChars.size, 1)
+        }
+
+        fun aggregateSearchResults(videos: List<VideoItem>, query: String): List<AggregatedVideo> {
+            val filtered = videos.filter { matchesSearchQuery(it, query) }
+            val map = LinkedHashMap<String, MutableList<VideoItem>>()
+            for (v in filtered) {
+                val key = normalizeSearchText(v.title).ifEmpty { v.title.trim().lowercase() }
+                map.getOrPut(key) { mutableListOf() }.add(v)
+            }
+            val aggregated = map.map { (key, variants) ->
+                val primary = variants.firstOrNull { it.preferredPlayGroup?.isDirectPlayable == true && !it.posterURL.isNullOrBlank() }
+                    ?: variants.firstOrNull { it.preferredPlayGroup?.isDirectPlayable == true }
+                    ?: variants.first()
+                AggregatedVideo(normalizedTitle = key, primary = primary, variants = variants)
+            }
+            return aggregated.sortedWith(
+                compareByDescending<AggregatedVideo> { agg ->
+                    agg.variants.maxOfOrNull { searchRelevanceScore(it, query) } ?: 0
+                }
+                    .thenByDescending { it.sourceCount }
+                    .thenByDescending { agg -> agg.variants.maxOfOrNull { it.releaseYearInt } ?: 0 }
+            )
         }
     }
 }

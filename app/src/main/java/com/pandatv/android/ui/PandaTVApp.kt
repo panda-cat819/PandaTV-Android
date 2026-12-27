@@ -118,9 +118,10 @@ fun PandaTVApp(
                         backStack.add(OverlayRoute.Detail(video, variants))
                     },
                     onResumeHistory = { item ->
+                        val hasLiveSource = repository.activeSources().any { it.id == item.video.sourceID }
                         val grp = item.video.playGroups.firstOrNull { it.name == item.groupName }
                             ?: item.video.preferredPlayGroup
-                        if (grp != null) {
+                        if (hasLiveSource && grp != null) {
                             val idx = item.episodeIndex.coerceIn(0, grp.episodes.lastIndex)
                             backStack.add(OverlayRoute.Player(PlayerRequest.Online(item.video, grp, idx)))
                         } else {

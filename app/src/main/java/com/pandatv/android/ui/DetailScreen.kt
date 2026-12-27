@@ -27,6 +27,10 @@ import coil.compose.AsyncImage
 import com.pandatv.android.data.AppRepository
 import com.pandatv.android.data.OfflineDownloadManager
 import com.pandatv.android.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -42,12 +46,18 @@ fun DetailScreen(
     val favorites by repository.favoriteVideos.collectAsState()
     val showRecords by repository.showRecords.collectAsState()
     val downloads by downloadManager.items.collectAsState()
+    val latencyMap by repository.latencyMap.collectAsState()
 
     var currentVideo by remember(initialVideo) { mutableStateOf(initialVideo) }
+    var allVariants by remember(initialVideo, variants) {
+        mutableStateOf(variants.ifEmpty { listOf(initialVideo) })
+    }
     var selectedGroupIndex by remember(currentVideo.id) { mutableIntStateOf(0) }
     var isBatchMode by remember { mutableStateOf(false) }
     var selectedEpIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isRefreshing by remember { mutableStateOf(false) }
+    var isSearchingAlternatives by remember { mutableStateOf(false) }
+    var isPingingSources by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -55,12 +65,87 @@ fun DetailScreen(
     val isFav = remember(favorites, currentVideo) { repository.isFavoriteVideo(currentVideo) }
     val savedRecord = remember(showRecords, currentVideo.title) { repository.showRecord(currentVideo.title) }
 
-    LaunchedEffect(currentVideo.id) {
-        if (currentVideo.playGroups.isEmpty()) {
-            val src = repository.sources.value.firstOrNull { it.id == currentVideo.sourceID } ?: return@LaunchedEffect
+    suspend fun pingVariantSources(list: List<VideoItem>) {
+        if (isPingingSources) return
+        isPingingSources = true
+        try {
+            val allSources = repository.sources.value
+            val targets = list.map { it.sourceID }.distinct()
+                .mapNotNull { id -> allSources.firstOrNull { it.id == id } }
+            coroutineScope {
+                targets.map { src ->
+                    async(Dispatchers.IO) {
+                        val ms = repository.cmsClient.ping(src) ?: -1
+                        repository.setLatency(src.id, ms)
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            isPingingSources = false
+        }
+    }
+
+    suspend fun discoverAlternatives(autoSwitchIfDead: Boolean) {
+        if (isSearchingAlternatives) return
+        isSearchingAlternatives = true
+        try {
+            val found = repository.cmsClient.findAlternativeSources(
+                title = currentVideo.title,
+                sources = repository.activeSources(),
+                excludingSourceId = currentVideo.sourceID
+            )
+            val existingIds = allVariants.map { it.sourceID }.toMutableSet()
+            val merged = allVariants.toMutableList()
+            for (item in found) {
+                if (existingIds.add(item.sourceID)) {
+                    merged.add(item)
+                }
+            }
+            allVariants = merged
+
+            if (autoSwitchIfDead && found.isNotEmpty()) {
+                val best = found.first()
+                currentVideo = best
+                selectedGroupIndex = 0
+                snackbarHostState.showSnackbar("原片源已失效，已自動切換至「${best.sourceName}」")
+            }
+            pingVariantSources(merged)
+        } finally {
+            isSearchingAlternatives = false
+        }
+    }
+
+    LaunchedEffect(initialVideo.id) {
+        val src = repository.sources.value.firstOrNull { it.id == currentVideo.sourceID }
+        val isSourceLive = src != null && repository.activeSources().any { it.id == src.id }
+        if (currentVideo.playGroups.isEmpty() && src != null) {
             isRefreshing = true
-            repository.cmsClient.fetchDetail(src, currentVideo.vodID)?.let { currentVideo = it }
+            repository.cmsClient.fetchDetail(src, currentVideo.vodID)?.let { full ->
+                currentVideo = full
+                allVariants = allVariants.map { if (it.id == full.id) full else it }
+            }
             isRefreshing = false
+        }
+        val needsFallback = !isSourceLive || currentVideo.playGroups.isEmpty()
+        if (needsFallback) {
+            val existingPlayable = allVariants.firstOrNull { v ->
+                v.id != currentVideo.id &&
+                    v.playGroups.isNotEmpty() &&
+                    repository.activeSources().any { it.id == v.sourceID }
+            }
+            if (existingPlayable != null) {
+                currentVideo = existingPlayable
+                selectedGroupIndex = 0
+                snackbarHostState.showSnackbar("原片源已失效，已自動切換至「${existingPlayable.sourceName}」")
+                launch { pingVariantSources(allVariants) }
+            } else {
+                discoverAlternatives(autoSwitchIfDead = true)
+            }
+        } else {
+            launch { pingVariantSources(allVariants) }
+            if (allVariants.size <= 1) {
+                launch { discoverAlternatives(autoSwitchIfDead = false) }
+            }
         }
     }
 
@@ -158,23 +243,80 @@ fun DetailScreen(
                 }
             }
 
-            // Cross-source switcher
-            if (variants.size > 1) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("切換片源（共 ${variants.size} 個）", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(variants) { v ->
-                                FilterChip(
-                                    selected = v.id == currentVideo.id,
-                                    onClick = {
-                                        currentVideo = v
-                                        selectedGroupIndex = 0
-                                        selectedEpIds = emptySet()
-                                    },
-                                    label = { Text(v.sourceName) }
-                                )
+            // Cross-source switcher (always visible with live latency & alternative search)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "切換片源（共 ${allVariants.size} 個）",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            enabled = !isSearchingAlternatives,
+                            onClick = { scope.launch { discoverAlternatives(autoSwitchIfDead = false) } },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            if (isSearchingAlternatives) {
+                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                                Spacer(Modifier.width(4.dp))
                             }
+                            Text(if (isSearchingAlternatives) "搜尋中…" else "搜尋其他片源", fontSize = 12.sp)
+                        }
+                        TextButton(
+                            enabled = !isPingingSources,
+                            onClick = { scope.launch { pingVariantSources(allVariants) } },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text(if (isPingingSources) "測速中…" else "測速", fontSize = 12.sp)
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(allVariants, key = { "${it.sourceID}_${it.vodID}" }) { v ->
+                            val ms = latencyMap[v.sourceID]
+                            FilterChip(
+                                selected = v.id == currentVideo.id,
+                                onClick = {
+                                    currentVideo = v
+                                    selectedGroupIndex = 0
+                                    selectedEpIds = emptySet()
+                                    if (v.playGroups.isEmpty()) {
+                                        scope.launch {
+                                            val src = repository.sources.value.firstOrNull { it.id == v.sourceID } ?: return@launch
+                                            isRefreshing = true
+                                            repository.cmsClient.fetchDetail(src, v.vodID)?.let { full ->
+                                                currentVideo = full
+                                                allVariants = allVariants.map { if (it.id == full.id) full else it }
+                                            }
+                                            isRefreshing = false
+                                        }
+                                    }
+                                },
+                                label = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(v.sourceName)
+                                        if (ms != null) {
+                                            Text(
+                                                if (ms < 0) "逾時" else "${ms}ms",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = when {
+                                                    ms < 0 -> MaterialTheme.colorScheme.error
+                                                    ms < 1200 -> Color(0xFF22C55E)
+                                                    else -> Color(0xFFF59E0B)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            )
                         }
                     }
                 }

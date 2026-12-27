@@ -59,7 +59,7 @@ fun SearchScreen(
                 doneCount++
                 if (batch.isNotEmpty()) {
                     rawResults = rawResults + batch
-                    aggregated = AppleCMSClient.aggregate(rawResults)
+                    aggregated = AppleCMSClient.aggregateSearchResults(rawResults, trimmed)
                 }
             }
             isSearching = false

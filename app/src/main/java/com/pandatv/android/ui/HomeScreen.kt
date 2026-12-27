@@ -130,6 +130,7 @@ fun HomeScreen(
     val filterAdult by repository.filterAdult.collectAsState()
     val favorites by repository.favoriteVideos.collectAsState()
     val history by repository.historyItems.collectAsState()
+    val latencyMap by repository.latencyMap.collectAsState()
 
     val activeSources = remember(sources, filterAdult) {
         sources.filter { it.isEnabled && (!filterAdult || !it.isAdult) }
@@ -215,13 +216,32 @@ fun HomeScreen(
                                 )
                                 HorizontalDivider()
                                 activeSources.forEach { src ->
+                                    val ms = latencyMap[src.id]
                                     DropdownMenuItem(
                                         text = {
-                                            Text(
-                                                src.name,
-                                                fontWeight = if (selectedSource?.id == src.id) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (selectedSource?.id == src.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    src.name,
+                                                    fontWeight = if (selectedSource?.id == src.id) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selectedSource?.id == src.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (ms != null) {
+                                                    Text(
+                                                        if (ms < 0) "逾時" else "${ms}ms",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = when {
+                                                            ms < 0 -> MaterialTheme.colorScheme.error
+                                                            ms < 1200 -> Color(0xFF22C55E)
+                                                            else -> Color(0xFFF59E0B)
+                                                        }
+                                                    )
+                                                }
+                                            }
                                         },
                                         onClick = {
                                             selectedSourceId = src.id
