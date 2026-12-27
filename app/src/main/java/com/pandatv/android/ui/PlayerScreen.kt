@@ -49,7 +49,8 @@ sealed class PlayerRequest {
     data class Live(val channel: LiveChannel) : PlayerRequest()
 }
 
-@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     request: PlayerRequest,
