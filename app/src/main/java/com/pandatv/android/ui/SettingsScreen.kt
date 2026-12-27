@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -23,6 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,8 +42,13 @@ fun SettingsScreen(
     val proxyPrefix by repository.proxyPrefixURL.collectAsState()
     val latencyMap by repository.latencyMap.collectAsState()
     val history by repository.historyItems.collectAsState()
+    val cloudSession by repository.cloudSync.session.collectAsState()
+    val isCloudSyncing by repository.cloudSync.isSyncing.collectAsState()
+    val lastSyncMs by repository.cloudSync.lastSyncMillis.collectAsState()
+    val cloudError by repository.cloudSync.lastError.collectAsState()
 
     var isTesting by remember { mutableStateOf(false) }
+    var showCloudAuthDialog by remember { mutableStateOf(false) }
     var showAddSingleDialog by remember { mutableStateOf(false) }
     var showImportJsonDialog by remember { mutableStateOf(false) }
     var showSubUrlDialog by remember { mutableStateOf(false) }
@@ -60,6 +69,65 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Cloud Account Sync Card
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("☁️ 雲端帳號同步", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        val activeSession = cloudSession
+                        if (activeSession != null) {
+                            Text(activeSession.email, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            val syncText = if (lastSyncMs > 0L) {
+                                val fmt = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+                                "上次同步：${fmt.format(Date(lastSyncMs))}"
+                            } else {
+                                "已登入，將自動同步觀看紀錄與收藏"
+                            }
+                            Text(syncText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (cloudError != null) {
+                                Text(cloudError ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            repository.cloudSync.syncAll(isInitialMerge = true)
+                                            if (repository.cloudSync.lastError.value == null) {
+                                                toast("雲端同步完成")
+                                            }
+                                        }
+                                    },
+                                    enabled = !isCloudSyncing,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isCloudSyncing) "同步中…" else "立即同步")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        repository.cloudSync.signOut()
+                                        toast("已登出雲端帳號（本機資料保留）")
+                                    }
+                                ) {
+                                    Text("登出")
+                                }
+                            }
+                        } else {
+                            Text(
+                                "登入或註冊帳號，跨 iPhone / Android / Mac 自動同步觀看紀錄、集數秒數進度、追劇收藏與跳過片頭設定。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { showCloudAuthDialog = true },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("登入 / 註冊雲端帳號")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Quick import actions
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -261,12 +329,104 @@ fun SettingsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("關於 PandaTV Android", fontWeight = FontWeight.Bold)
-                        Text("版本：1.5.2（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
+                        Text("版本：1.6.0（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
                         Text("離線影片佔用：${formatBytes(downloadManager.totalStorageBytes())}", fontSize = 12.sp)
                     }
                 }
             }
         }
+    }
+
+    if (showCloudAuthDialog) {
+        var isRegister by remember { mutableStateOf(false) }
+        var email by remember { mutableStateOf("") }
+        var password by remember { mutableStateOf("") }
+        var confirmPassword by remember { mutableStateOf("") }
+        var isSubmitting by remember { mutableStateOf(false) }
+        var errorMsg by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSubmitting) showCloudAuthDialog = false },
+            title = { Text(if (isRegister) "註冊 PandaTV 帳號" else "登入 PandaTV 帳號") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isRegister,
+                            onClick = { isRegister = false; errorMsg = null },
+                            label = { Text("登入") }
+                        )
+                        FilterChip(
+                            selected = isRegister,
+                            onClick = { isRegister = true; errorMsg = null },
+                            label = { Text("註冊新帳號") }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = email,
+                        onValueChange = { email = it },
+                        label = { Text("Email 地址") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("密碼（至少 6 碼）") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (isRegister) {
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            label = { Text("再次輸入密碼") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (errorMsg != null) {
+                        Text(errorMsg ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isSubmitting && email.isNotBlank() && password.isNotEmpty(),
+                    onClick = {
+                        if (isRegister && password != confirmPassword) {
+                            errorMsg = "兩次輸入的密碼不一致"
+                            return@Button
+                        }
+                        errorMsg = null
+                        isSubmitting = true
+                        scope.launch {
+                            val result = if (isRegister) {
+                                repository.cloudSync.signUp(email, password)
+                            } else {
+                                repository.cloudSync.signIn(email, password)
+                            }
+                            isSubmitting = false
+                            result.onSuccess {
+                                showCloudAuthDialog = false
+                                toast(if (isRegister) "註冊成功，已同步至雲端" else "登入成功，已完成跨裝置同步")
+                            }.onFailure { err ->
+                                errorMsg = err.message ?: "操作失敗"
+                            }
+                        }
+                    }
+                ) {
+                    Text(if (isSubmitting) "處理中…" else if (isRegister) "註冊並同步" else "登入並同步")
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !isSubmitting, onClick = { showCloudAuthDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 
     if (showAddSingleDialog) {

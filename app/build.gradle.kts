@@ -13,8 +13,8 @@ android {
         applicationId = "com.pandatv.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.5.2"
+        versionCode = 4
+        versionName = "1.6.0"
 
         vectorDrawables {
             useSupportLibrary = true

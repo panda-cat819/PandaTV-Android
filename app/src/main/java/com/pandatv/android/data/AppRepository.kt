@@ -58,6 +58,7 @@ class AppRepository(context: Context) {
     val latencyMap: StateFlow<Map<String, Int>> = _latencyMap.asStateFlow()
 
     val cmsClient = AppleCMSClient { _proxyPrefixURL.value }
+    val cloudSync = CloudSyncManager(context, this)
 
     init {
         loadAll()
@@ -196,7 +197,7 @@ class AppRepository(context: Context) {
 
     // Settings toggles
     fun setFilterAdult(v: Boolean) { _filterAdult.value = v; prefs.edit().putBoolean("filter_adult", v).apply() }
-    fun setAutoSkip(v: Boolean) { _autoSkipEnabled.value = v; prefs.edit().putBoolean("auto_skip", v).apply() }
+    fun setAutoSkip(v: Boolean) { _autoSkipEnabled.value = v; prefs.edit().putBoolean("auto_skip", v).apply(); cloudSync.scheduleSkipRulesPush() }
     fun setWifiOnly(v: Boolean) { _wifiOnlyDownloads.value = v; prefs.edit().putBoolean("wifi_only", v).apply() }
     fun setProxyPrefix(v: String) { _proxyPrefixURL.value = v; prefs.edit().putString("proxy_prefix", v).apply() }
 
@@ -215,6 +216,7 @@ class AppRepository(context: Context) {
         if (idx >= 0) list.removeAt(idx) else list.add(0, video)
         _favoriteVideos.value = list
         prefs.edit().putString("fav_videos", json.encodeToString(list)).apply()
+        cloudSync.scheduleFavoritesPush()
     }
 
     fun isFavoriteChannel(ch: LiveChannel): Boolean =
@@ -226,6 +228,7 @@ class AppRepository(context: Context) {
         if (idx >= 0) list.removeAt(idx) else list.add(0, ch)
         _favoriteChannels.value = list
         prefs.edit().putString("fav_channels", json.encodeToString(list)).apply()
+        cloudSync.scheduleFavoritesPush()
     }
 
     // History & per-episode timecodes
@@ -273,6 +276,7 @@ class AppRepository(context: Context) {
         )
         _showRecords.value = currentMap
         prefs.edit().putString("show_records", json.encodeToString(currentMap)).apply()
+        cloudSync.scheduleHistoryPush()
     }
 
     fun showRecord(showTitle: String): ShowPlaybackRecord? = _showRecords.value[normKey(showTitle)]
@@ -290,6 +294,7 @@ class AppRepository(context: Context) {
         _historyItems.value = emptyList()
         _showRecords.value = emptyMap()
         prefs.edit().remove("history_items").remove("show_records").apply()
+        cloudSync.scheduleHistoryPush()
     }
 
     // Skip rules
@@ -302,6 +307,39 @@ class AppRepository(context: Context) {
         if (rule.introSeconds <= 0 && rule.outroSeconds <= 0) map.remove(key) else map[key] = rule
         _skipRules.value = map
         prefs.edit().putString("skip_rules", json.encodeToString(map)).apply()
+        cloudSync.scheduleSkipRulesPush()
+    }
+
+    // Cloud merge hooks (never re-trigger push)
+    fun applyCloudHistoryMerge(items: List<WatchHistoryItem>?, records: Map<String, ShowPlaybackRecord>?) {
+        val editor = prefs.edit()
+        if (items != null) {
+            _historyItems.value = items
+            editor.putString("history_items", json.encodeToString(items))
+        }
+        if (records != null) {
+            _showRecords.value = records
+            editor.putString("show_records", json.encodeToString(records))
+        }
+        editor.apply()
+    }
+
+    fun applyCloudFavoritesMerge(videos: List<VideoItem>, channels: List<LiveChannel>) {
+        _favoriteVideos.value = videos
+        _favoriteChannels.value = channels
+        prefs.edit()
+            .putString("fav_videos", json.encodeToString(videos))
+            .putString("fav_channels", json.encodeToString(channels))
+            .apply()
+    }
+
+    fun applyCloudSkipMerge(globalAutoSkip: Boolean, rules: Map<String, SkipRule>) {
+        _autoSkipEnabled.value = globalAutoSkip
+        _skipRules.value = rules
+        prefs.edit()
+            .putBoolean("auto_skip", globalAutoSkip)
+            .putString("skip_rules", json.encodeToString(rules))
+            .apply()
     }
 
     fun addRecentSearch(term: String) {

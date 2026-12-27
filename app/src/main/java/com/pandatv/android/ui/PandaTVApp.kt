@@ -27,6 +27,12 @@ fun PandaTVApp(
     val downloads by downloadManager.items.collectAsState()
     val activeDownloadCount = remember(downloads) { downloads.count { it.state != DownloadState.COMPLETED } }
 
+    LaunchedEffect(Unit) {
+        if (repository.cloudSync.isSignedIn) {
+            repository.cloudSync.syncAll(isInitialMerge = true)
+        }
+    }
+
     var selectedTab by remember { mutableIntStateOf(0) }
     val backStack = remember { mutableStateListOf<OverlayRoute>() }
 
