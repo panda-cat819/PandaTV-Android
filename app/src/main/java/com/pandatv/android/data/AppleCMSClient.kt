@@ -144,7 +144,18 @@ class AppleCMSClient(
         page: Int = 1
     ): List<VideoItem> {
         val fetched = if (category == ExploreCategory.LATEST) {
-            fetchLatest(source, page = page, sort = sort)
+            val raw = fetchLatest(source, page = page, sort = sort)
+            val filtered = raw.filter { isAllowedInLatest(it) }.toMutableList()
+            if (filtered.size < 8) {
+                val nextRaw = runCatching { fetchLatest(source, page = page + 1, sort = sort) }.getOrDefault(emptyList())
+                val seen = filtered.map { it.id }.toMutableSet()
+                for (item in nextRaw) {
+                    if (isAllowedInLatest(item) && seen.add(item.id)) {
+                        filtered.add(item)
+                    }
+                }
+            }
+            filtered
         } else {
             fetchFilteredCategory(source, category, sort, page)
         }
@@ -308,6 +319,21 @@ class AppleCMSClient(
         val builder = parsed.newBuilder()
         params.forEach { (k, v) -> builder.setQueryParameter(k, v) }
         return builder.build().toString()
+    }
+
+    private fun isAllowedInLatest(item: VideoItem): Boolean {
+        val cat = item.category.orEmpty().trim()
+        if (cat.isEmpty()) return true
+        val excluded = listOf(
+            "体育", "體育", "足球", "篮球", "籃球", "网球", "網球", "斯诺克", "赛事", "賽事",
+            "综艺", "綜藝", "真人秀", "脱口秀", "脫口秀", "晚会", "晚會",
+            "解说", "解說", "预告", "預告", "资讯", "資訊", "新闻", "新聞",
+            "伦理", "倫理", "福利", "写真", "寫真", "音乐", "音樂", "演唱会", "演唱會"
+        )
+        if (excluded.any { cat.contains(it) }) return false
+        return matchesKeyword(cat, ExploreCategory.MOVIE) ||
+            matchesKeyword(cat, ExploreCategory.DRAMA) ||
+            matchesKeyword(cat, ExploreCategory.ANIME)
     }
 
     private fun matchesKeyword(name: String, category: ExploreCategory): Boolean {
