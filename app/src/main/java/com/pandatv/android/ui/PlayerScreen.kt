@@ -1,9 +1,11 @@
 package com.pandatv.android.ui
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +38,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.pandatv.android.data.AppRepository
 import com.pandatv.android.data.OfflineDownloadManager
@@ -61,7 +64,31 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val config = LocalConfiguration.current
-    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var isManualFullscreen by remember { mutableStateOf(false) }
+    val isFullscreen = isManualFullscreen || config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val resizeModes = remember {
+        listOf(
+            AspectRatioFrameLayout.RESIZE_MODE_FIT to "原比例",
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "滿版裁切",
+            AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸填滿"
+        )
+    }
+    var resizeModeIdx by remember { mutableIntStateOf(0) }
+
+    fun toggleFullscreen(enter: Boolean) {
+        isManualFullscreen = enter
+        activity?.requestedOrientation = if (enter) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Pressing hardware Back in fullscreen exits fullscreen first instead of leaving the player
+    BackHandler(enabled = isFullscreen) {
+        toggleFullscreen(false)
+    }
 
     val downloads by downloadManager.items.collectAsState()
     val autoSkipEnabled by repository.autoSkipEnabled.collectAsState()
@@ -145,13 +172,13 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide Android status & navigation bars in Landscape + keep screen awake while watching
-    DisposableEffect(isLandscape) {
+    // Auto-hide Android status & navigation bars in Fullscreen + keep screen awake while watching
+    DisposableEffect(isFullscreen) {
         val window = activity?.window
         if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-            if (isLandscape) {
+            if (isFullscreen) {
                 insetsController.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 insetsController.hide(WindowInsetsCompat.Type.systemBars())
@@ -167,7 +194,7 @@ fun PlayerScreen(
         }
     }
 
-    // Release ExoPlayer cleanly when leaving PlayerScreen -> zero background ghost audio!
+    // Release ExoPlayer cleanly and restore orientation when leaving PlayerScreen
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -183,6 +210,7 @@ fun PlayerScreen(
             exoPlayer.removeListener(listener)
             exoPlayer.stop()
             exoPlayer.release()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
@@ -278,9 +306,9 @@ fun PlayerScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isLandscape) Color.Black else MaterialTheme.colorScheme.background)
+            .background(if (isFullscreen) Color.Black else MaterialTheme.colorScheme.background)
     ) {
-        if (!isLandscape) {
+        if (!isFullscreen) {
             TopAppBar(
                 title = {
                     Text(topTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
@@ -293,9 +321,9 @@ fun PlayerScreen(
             )
         }
 
-        // Video player view: fills 100% of screen automatically in Landscape, 16:9 in Portrait!
+        // Video player view: fills 100% of screen in Fullscreen/Landscape, 16:9 in Portrait!
         Box(
-            modifier = if (isLandscape) {
+            modifier = if (isFullscreen) {
                 Modifier.fillMaxSize().background(Color.Black)
             } else {
                 Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
@@ -306,16 +334,24 @@ fun PlayerScreen(
                     PlayerView(ctx).apply {
                         player = exoPlayer
                         useController = true
+                        resizeMode = resizeModes[resizeModeIdx].first
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                        setFullscreenButtonClickListener { _ ->
+                            toggleFullscreen(!isFullscreen)
+                        }
                     }
                 },
                 update = { view ->
                     if (view.player !== exoPlayer) view.player = exoPlayer
+                    view.resizeMode = resizeModes[resizeModeIdx].first
+                    view.setFullscreenButtonClickListener { _ ->
+                        toggleFullscreen(!isFullscreen)
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (isPlayingOffline && !isLandscape) {
+            if (isPlayingOffline && !isFullscreen) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(50),
@@ -332,7 +368,7 @@ fun PlayerScreen(
             }
         }
 
-        if (!isLandscape) {
+        if (!isFullscreen) {
             // Skip banner with Undo
             skipBanner?.let { msg ->
                 Row(
@@ -361,32 +397,32 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (totalCount > 1) {
                     FilledTonalButton(
                         onClick = { saveCurrentProgress(); currentIndex-- },
                         enabled = currentIndex > 0,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("上一集", fontSize = 12.sp)
+                        Text("上一集", fontSize = 11.sp)
                     }
                     FilledTonalButton(
                         onClick = { saveCurrentProgress(); currentIndex++ },
                         enabled = currentIndex + 1 < totalCount,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("下一集", fontSize = 12.sp)
+                        Text("下一集", fontSize = 11.sp)
                     }
                 }
 
                 Box {
                     FilledTonalButton(
                         onClick = { showSpeedMenu = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("${playbackSpeed}x", fontSize = 12.sp)
+                        Text("${playbackSpeed}x", fontSize = 11.sp)
                     }
                     DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
                         listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { r ->
@@ -402,25 +438,37 @@ fun PlayerScreen(
                     }
                 }
 
+                FilledTonalButton(
+                    onClick = { resizeModeIdx = (resizeModeIdx + 1) % resizeModes.size },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(resizeModes[resizeModeIdx].second, fontSize = 11.sp)
+                }
+
                 if (request !is PlayerRequest.Live) {
                     val hasRule = skipRules[showTitle.trim().lowercase()]?.hasActiveRule == true
                     FilledTonalButton(
                         onClick = { showSkipDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text(if (hasRule) "跳過已設" else "跳過片頭/尾", fontSize = 12.sp)
+                        Text(if (hasRule) "跳過已設" else "跳過", fontSize = 11.sp)
                     }
+                }
+
+                Spacer(Modifier.weight(1f))
+
+                IconButton(onClick = { toggleFullscreen(true) }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Fullscreen, contentDescription = "全螢幕")
                 }
 
                 if (request is PlayerRequest.Online) {
                     val ep = request.group.episodes.getOrNull(currentIndex)
                     if (ep != null) {
                         val dl = downloads.firstOrNull { it.streamURL == ep.url }
-                        Spacer(Modifier.weight(1f))
                         when (dl?.state) {
-                            DownloadState.COMPLETED -> Text("已離線", color = Color(0xFF22C55E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            DownloadState.DOWNLOADING, DownloadState.QUEUED -> Text("${(dl.progress * 100).toInt()}%", fontSize = 12.sp)
-                            else -> IconButton(onClick = { downloadManager.enqueue(request.video, ep) }) {
+                            DownloadState.COMPLETED -> Text("已離線", color = Color(0xFF22C55E), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            DownloadState.DOWNLOADING, DownloadState.QUEUED -> Text("${(dl.progress * 100).toInt()}%", fontSize = 11.sp)
+                            else -> IconButton(onClick = { downloadManager.enqueue(request.video, ep) }, modifier = Modifier.size(34.dp)) {
                                 Icon(Icons.Default.Download, contentDescription = "下載本集")
                             }
                         }
