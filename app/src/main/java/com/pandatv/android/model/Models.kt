@@ -81,11 +81,21 @@ data class VideoItem(
     val synopsis: String? = null,
     val hits: Int = 0,
     val score: Double = 0.0,
+    val updatedTime: String? = null,
     val playGroups: List<PlaySourceGroup> = emptyList()
 ) {
     val id: String get() = "${sourceID}_${vodID}"
     val preferredPlayGroup: PlaySourceGroup?
         get() = playGroups.firstOrNull { it.isDirectPlayable } ?: playGroups.firstOrNull()
+
+    val releaseYearInt: Int
+        get() {
+            val fromYear = year?.filter { it.isDigit() }?.take(4)?.toIntOrNull()
+            if (fromYear != null && fromYear in 1900..2100) return fromYear
+            val fromTime = updatedTime?.filter { it.isDigit() }?.take(4)?.toIntOrNull()
+            if (fromTime != null && fromTime in 1900..2100) return fromTime
+            return 0
+        }
 }
 
 data class AggregatedVideo(
@@ -96,19 +106,20 @@ data class AggregatedVideo(
     val sourceCount: Int get() = variants.size
 }
 
-enum class ExploreCategory(val label: String) {
-    LATEST("最新上架"),
-    MOVIE("電影"),
-    DRAMA("電視劇"),
-    VARIETY("綜藝"),
-    ANIME("動漫"),
+enum class ExplorePlatform(val label: String) {
+    ALL("全部"),
     NETFLIX("Netflix"),
     DISNEY("Disney"),
     HBO("HBO"),
-    HONGGUO("紅果");
+    HONGGUO("紅果")
+}
 
-    val isPlatformCategory: Boolean
-        get() = this == NETFLIX || this == DISNEY || this == HBO || this == HONGGUO
+enum class ExploreCategory(val label: String) {
+    LATEST("最新上架"),
+    ANIME("動漫"),
+    MOVIE("電影"),
+    DRAMA("電視劇"),
+    VARIETY("綜藝")
 }
 
 enum class ExploreSortOrder(val label: String) {

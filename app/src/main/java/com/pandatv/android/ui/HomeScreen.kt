@@ -135,17 +135,21 @@ fun HomeScreen(
         sources.filter { it.isEnabled && (!filterAdult || !it.isAdult) }
     }
 
-    var selectedSourceId by remember { mutableStateOf<String?>(null) }
+    var selectedSourceId by remember { mutableStateOf<String?>(null) } // null = 全部資源（預設）
     val selectedSource = remember(activeSources, selectedSourceId) {
-        activeSources.firstOrNull { it.id == selectedSourceId } ?: activeSources.firstOrNull()
+        selectedSourceId?.let { id -> activeSources.firstOrNull { it.id == id } }
+    }
+    val targetSources = remember(activeSources, selectedSource) {
+        if (selectedSource != null) listOf(selectedSource) else activeSources
     }
 
+    var selectedPlatform by remember { mutableStateOf(ExplorePlatform.ALL) }
     var selectedCategory by remember { mutableStateOf(ExploreCategory.LATEST) }
     var selectedSort by remember { mutableStateOf(ExploreSortOrder.LATEST) }
     var showSourceMenu by remember { mutableStateOf(false) }
 
-    var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var bannerVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var videos by remember { mutableStateOf<List<AggregatedVideo>>(emptyList()) }
+    var bannerVideos by remember { mutableStateOf<List<AggregatedVideo>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(1) }
     var isLoading by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
@@ -153,24 +157,32 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     suspend fun loadInitial() {
-        val src = selectedSource ?: run {
+        val srcs = targetSources
+        if (srcs.isEmpty()) {
             videos = emptyList(); bannerVideos = emptyList(); return
         }
         isLoading = true
         errorMessage = null
         currentPage = 1
         try {
-            val fetched = repository.cmsClient.fetchByCategory(src, selectedCategory, selectedSort, page = 1)
+            val fetched = repository.cmsClient.fetchExplore(
+                sources = srcs,
+                platform = selectedPlatform,
+                category = selectedCategory,
+                sort = selectedSort,
+                page = 1
+            )
             videos = fetched
-            val withPosters = fetched.filter { !it.posterURL.isNullOrBlank() }
+            val withPosters = fetched.filter { !it.primary.posterURL.isNullOrBlank() }
             bannerVideos = (withPosters.ifEmpty { fetched }).take(5)
         } catch (t: Throwable) {
-            errorMessage = "無法從 ${src.name} 載入「${selectedCategory.label}」：${t.message}"
+            val label = selectedSource?.name ?: "全部資源"
+            errorMessage = "無法從 $label 載入「${selectedPlatform.label} · ${selectedCategory.label}」：${t.message}"
         }
         isLoading = false
     }
 
-    LaunchedEffect(selectedSource?.id, selectedCategory, selectedSort) {
+    LaunchedEffect(selectedSource?.id, activeSources.size, selectedPlatform, selectedCategory, selectedSort) {
         loadInitial()
     }
 
@@ -179,20 +191,40 @@ fun HomeScreen(
             TopAppBar(
                 title = { Text("PandaTV", fontWeight = FontWeight.Bold) },
                 actions = {
-                    if (activeSources.size > 1) {
+                    if (activeSources.isNotEmpty()) {
                         Box {
                             FilledTonalButton(
                                 onClick = { showSourceMenu = true },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.padding(end = 8.dp)
                             ) {
-                                Text(selectedSource?.name ?: "選擇片源", fontSize = 12.sp, maxLines = 1)
+                                Text(selectedSource?.name ?: "全部資源", fontSize = 12.sp, maxLines = 1)
                                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                             DropdownMenu(expanded = showSourceMenu, onDismissRequest = { showSourceMenu = false }) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "全部資源（整合）",
+                                            fontWeight = if (selectedSource == null) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selectedSource == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedSourceId = null
+                                        showSourceMenu = false
+                                    }
+                                )
+                                HorizontalDivider()
                                 activeSources.forEach { src ->
                                     DropdownMenuItem(
-                                        text = { Text(src.name) },
+                                        text = {
+                                            Text(
+                                                src.name,
+                                                fontWeight = if (selectedSource?.id == src.id) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (selectedSource?.id == src.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
                                         onClick = {
                                             selectedSourceId = src.id
                                             showSourceMenu = false
@@ -228,8 +260,8 @@ fun HomeScreen(
                             pageSpacing = 12.dp,
                             modifier = Modifier.fillMaxWidth().height(180.dp)
                         ) { page ->
-                            val v = bannerVideos[page]
-                            HeroBannerCard(video = v, onClick = { onOpenVideo(v, listOf(v)) })
+                            val agg = bannerVideos[page]
+                            HeroBannerCard(video = agg.primary, onClick = { onOpenVideo(agg.primary, agg.variants) })
                         }
                         if (bannerVideos.size > 1) {
                             Row(
@@ -342,9 +374,26 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Category Pills + Sort Pills
+                // Row 1: 主類 (全部 / Netflix / Disney / HBO / 紅果) + Row 2: 子類 (最新上架 / 動漫 / 電影 / 電視劇 / 綜藝) + Row 3: Sort
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(ExplorePlatform.entries) { plat ->
+                                FilterChip(
+                                    selected = selectedPlatform == plat,
+                                    onClick = { selectedPlatform = plat },
+                                    label = {
+                                        Text(
+                                            plat.label,
+                                            fontWeight = if (selectedPlatform == plat) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                )
+                            }
+                        }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -353,21 +402,30 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = selectedCategory == cat,
                                     onClick = { selectedCategory = cat },
-                                    label = { Text(cat.label) }
+                                    label = { Text(cat.label, fontSize = 12.sp) }
                                 )
                             }
                         }
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             ExploreSortOrder.entries.forEach { order ->
                                 FilterChip(
                                     selected = selectedSort == order,
                                     onClick = { selectedSort = order },
-                                    label = { Text(order.label, fontSize = 12.sp) }
+                                    label = { Text(order.label, fontSize = 11.sp) }
                                 )
                             }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                text = if (selectedSource == null) "整合前 ${minOf(activeSources.size, 6)} 源 · 年份優先" else selectedSource.name,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -397,10 +455,11 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            rowItems.forEach { video ->
+                            rowItems.forEach { agg ->
                                 VideoPosterCard(
-                                    video = video,
-                                    onClick = { onOpenVideo(video, listOf(video)) },
+                                    video = agg.primary,
+                                    sourceCountBadge = if (agg.sourceCount > 1) agg.sourceCount else null,
+                                    onClick = { onOpenVideo(agg.primary, agg.variants) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -417,15 +476,22 @@ fun HomeScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(28.dp))
                                 } else {
                                     FilledTonalButton(onClick = {
-                                        val src = selectedSource ?: return@FilledTonalButton
+                                        val srcs = targetSources
+                                        if (srcs.isEmpty()) return@FilledTonalButton
                                         scope.launch {
                                             isLoadingMore = true
                                             val next = currentPage + 1
                                             val batch = runCatching {
-                                                repository.cmsClient.fetchByCategory(src, selectedCategory, selectedSort, page = next)
+                                                repository.cmsClient.fetchExplore(
+                                                    sources = srcs,
+                                                    platform = selectedPlatform,
+                                                    category = selectedCategory,
+                                                    sort = selectedSort,
+                                                    page = next
+                                                )
                                             }.getOrDefault(emptyList())
-                                            val existingIds = videos.map { it.id }.toSet()
-                                            val unique = batch.filter { it.id !in existingIds }
+                                            val existingKeys = videos.map { it.normalizedTitle }.toSet()
+                                            val unique = batch.filter { it.normalizedTitle !in existingKeys }
                                             if (unique.isNotEmpty()) {
                                                 videos = videos + unique
                                                 currentPage = next
