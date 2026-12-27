@@ -187,9 +187,57 @@ class AppleCMSClient(
             if (combined.isNotEmpty()) return combined
         }
 
+        if (category.isPlatformCategory) {
+            val keywords = platformSearchKeywords(category, page)
+            if (keywords.isNotEmpty()) {
+                val searched = coroutineScope {
+                    keywords.map { kw ->
+                        async(Dispatchers.IO) {
+                            runCatching { search(source, kw, page = 1) }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().flatten().distinctBy { it.title.trim().lowercase() }
+                }
+                if (searched.isNotEmpty()) return searched
+            }
+
+            val relatedCat = if (category == ExploreCategory.DISNEY) ExploreCategory.ANIME else ExploreCategory.DRAMA
+            val relatedMatches = allCats.filter { matchesKeyword(it.name, relatedCat) }
+            val preferredSub = relatedMatches.firstOrNull {
+                it.name.contains("欧美") || it.name.contains("歐美") || it.name.contains("美剧") || it.name.contains("短剧")
+            } ?: relatedMatches.firstOrNull()
+            if (preferredSub != null) {
+                val videos = runCatching { fetchLatest(source, page = page, typeID = preferredSub.id, sort = sort) }.getOrDefault(emptyList())
+                if (videos.isNotEmpty()) return videos
+            }
+        }
+
         val fallback = fetchLatest(source, page = page, sort = sort)
         val filtered = fallback.filter { matchesKeyword(it.category.orEmpty(), category) }
         return filtered.ifEmpty { fallback }
+    }
+
+    private fun platformSearchKeywords(category: ExploreCategory, page: Int): List<String> = when (category) {
+        ExploreCategory.NETFLIX -> when (page) {
+            1 -> listOf("Netflix", "奈飞", "鱿鱼游戏", "怪奇物语", "黑镜", "猎魔人")
+            2 -> listOf("星期三", "纸钞屋", "王冠", "三体", "黑暗荣耀", "海贼王")
+            else -> emptyList()
+        }
+        ExploreCategory.DISNEY -> when (page) {
+            1 -> listOf("迪士尼", "Disney", "漫威", "皮克斯", "复仇者", "疯狂动物城")
+            2 -> listOf("冰雪奇缘", "星球大战", "玩具总动员", "加勒比海盗", "阿凡达", "头脑特工队")
+            else -> emptyList()
+        }
+        ExploreCategory.HBO -> when (page) {
+            1 -> listOf("HBO", "权力的游戏", "龙之家族", "最后生还者", "白莲花", "真探")
+            2 -> listOf("西部世界", "继承之战", "亢奋", "企鹅人", "黑道家族", "切尔诺贝利")
+            else -> emptyList()
+        }
+        ExploreCategory.HONGGUO -> when (page) {
+            1 -> listOf("红果", "短剧", "霸总", "闪婚", "重生", "战神")
+            2 -> listOf("甜宠", "逆袭", "穿越", "古装", "豪门", "神医")
+            else -> emptyList()
+        }
+        else -> emptyList()
     }
 
     suspend fun fetchDetail(source: VideoSource, vodID: String): VideoItem? {
@@ -274,6 +322,10 @@ class AppleCMSClient(
             ExploreCategory.DRAMA -> listOf("连续剧", "連續劇", "电视剧", "電視劇", "国产剧", "國產劇", "大陆剧", "港台剧", "香港剧", "台湾剧", "日韩剧", "欧美剧", "海外剧", "韩剧", "美剧", "日剧", "台剧", "泰剧", "短剧", "剧集").any { t.contains(it) }
             ExploreCategory.VARIETY -> listOf("综艺", "綜藝", "大陆综艺", "港台综艺", "日韩综艺", "欧美综艺", "真人秀", "脱口秀", "晚会").any { t.contains(it) }
             ExploreCategory.ANIME -> listOf("动漫", "動漫", "动画", "動畫", "番剧", "国漫", "日漫", "欧美动漫", "日本动漫", "国产动漫", "新番").any { t.contains(it) }
+            ExploreCategory.NETFLIX -> listOf("netflix", "奈飞", "奈飛", "网飞", "網飛").any { t.lowercase().contains(it) }
+            ExploreCategory.DISNEY -> listOf("disney", "迪士尼", "迪斯尼", "皮克斯", "漫威").any { t.lowercase().contains(it) }
+            ExploreCategory.HBO -> listOf("hbo", "hbomax").any { t.lowercase().contains(it) }
+            ExploreCategory.HONGGUO -> listOf("红果", "紅果", "短剧", "短劇", "爽文短剧", "爽文短劇", "微短剧", "微短劇", "反转爽剧", "女频恋爱", "脑洞悬疑", "现代都市", "古装仙侠", "重生民国").any { t.contains(it) }
         }
     }
 

@@ -101,7 +101,14 @@ enum class ExploreCategory(val label: String) {
     MOVIE("電影"),
     DRAMA("電視劇"),
     VARIETY("綜藝"),
-    ANIME("動漫")
+    ANIME("動漫"),
+    NETFLIX("Netflix"),
+    DISNEY("Disney"),
+    HBO("HBO"),
+    HONGGUO("紅果");
+
+    val isPlatformCategory: Boolean
+        get() = this == NETFLIX || this == DISNEY || this == HBO || this == HONGGUO
 }
 
 enum class ExploreSortOrder(val label: String) {
