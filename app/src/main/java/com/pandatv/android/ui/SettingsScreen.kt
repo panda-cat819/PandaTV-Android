@@ -261,7 +261,7 @@ fun SettingsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("關於 PandaTV Android", fontWeight = FontWeight.Bold)
-                        Text("版本：1.5.0（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
+                        Text("版本：1.5.1（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
                         Text("離線影片佔用：${formatBytes(downloadManager.totalStorageBytes())}", fontSize = 12.sp)
                     }
                 }

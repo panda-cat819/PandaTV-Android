@@ -189,19 +189,20 @@ object PresetSources {
         VideoSource(id = "preset_changzhang", name = "厂长资源", apiURL = "https://api.changzhang.tv/api.php/provide/vod"),
         VideoSource(id = "preset_qlys", name = "奇乐影视", apiURL = "https://www.qlys.cc/api.php/provide/vod"),
         VideoSource(id = "preset_jiju", name = "极剧资源", apiURL = "http://caiji.jjzyapi.com/api.php/provide/vod"),
-        VideoSource(id = "preset_ddys", name = "嘀嘀影视", apiURL = "https://dd.jzcbed.xyz/api.php/provide/vod"),
+        VideoSource(id = "preset_ddys", name = "嘀嘀影视", apiURL = "https://dd.jzcbed.xyz/api.php/provide/vod")
+    )
 
-        // Adult-tagged Sources
-        VideoSource(id = "preset_a1", name = "辣椒资源", apiURL = "http://apilj.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a2", name = "鲨鱼资源", apiURL = "https://shayuapi.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a3", name = "155资源", apiURL = "https://155api.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a4", name = "蕃茄资源", apiURL = "https://fqzy.me/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a5", name = "精品资源", apiURL = "https://www.jingpinx.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a6", name = "玉兔资源", apiURL = "https://apiyutu.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a7", name = "lsb资源", apiURL = "https://apilsbzy1.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a8", name = "秒播资源", apiURL = "https://api.zeqaht.com/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a9", name = "滴滴资源", apiURL = "https://api.ddapi.cc/api.php/provide/vod", isAdult = true, isEnabled = false),
-        VideoSource(id = "preset_a10", name = "乐播资源", apiURL = "https://lbapi9.com/api.php/provide/vod", isAdult = true, isEnabled = false)
+    val removedAdultURLs: Set<String> = setOf(
+        "http://apilj.com/api.php/provide/vod",
+        "https://shayuapi.com/api.php/provide/vod",
+        "https://155api.com/api.php/provide/vod",
+        "https://fqzy.me/api.php/provide/vod",
+        "https://www.jingpinx.com/api.php/provide/vod",
+        "https://apiyutu.com/api.php/provide/vod",
+        "https://apilsbzy1.com/api.php/provide/vod",
+        "https://api.zeqaht.com/api.php/provide/vod",
+        "https://api.ddapi.cc/api.php/provide/vod",
+        "https://lbapi9.com/api.php/provide/vod"
     )
 
     val defaultLiveSources: List<LiveSource> = listOf(

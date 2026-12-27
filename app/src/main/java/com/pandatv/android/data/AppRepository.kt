@@ -65,6 +65,12 @@ class AppRepository(context: Context) {
             restoreDefaultSources()
             prefs.edit().putBoolean("seeded_v1_5", true).apply()
         }
+        val removedKeys = PresetSources.removedAdultURLs.map(::canonicalURLKey).toSet()
+        val cleaned = _sources.value.filterNot { canonicalURLKey(it.apiURL) in removedKeys }
+        if (cleaned.size != _sources.value.size) {
+            _sources.value = cleaned
+            saveSources()
+        }
     }
 
     fun activeSources(): List<VideoSource> =
