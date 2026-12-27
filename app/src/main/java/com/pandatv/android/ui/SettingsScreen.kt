@@ -46,6 +46,8 @@ fun SettingsScreen(
     val isCloudSyncing by repository.cloudSync.isSyncing.collectAsState()
     val lastSyncMs by repository.cloudSync.lastSyncMillis.collectAsState()
     val cloudError by repository.cloudSync.lastError.collectAsState()
+    val isSyncingDaily by repository.isSyncingDailyPreset.collectAsState()
+    val lastDailyMs by repository.lastDailyPresetSyncMs.collectAsState()
 
     var isTesting by remember { mutableStateOf(false) }
     var showCloudAuthDialog by remember { mutableStateOf(false) }
@@ -133,6 +135,26 @@ fun SettingsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("新增與匯入片源", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val res = repository.syncDailyPresetSources(force = true)
+                                    if (res != null) {
+                                        toast("已更新每日預設片源：${res.first} 點播源、${res.second} 直播源")
+                                    } else {
+                                        toast("每日片源更新失敗，請檢查網路或反代設定")
+                                    }
+                                }
+                            },
+                            enabled = !isSyncingDaily,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val label = if (isSyncingDaily) "正在更新每日預設片源…" else if (lastDailyMs > 0L) {
+                                val fmt = SimpleDateFormat("MM/dd HH:mm", Locale.getDefault())
+                                "立即更新每日預設片源（上次 ${fmt.format(Date(lastDailyMs))}）"
+                            } else "立即更新每日預設片源（erxuw196）"
+                            Text(label, fontSize = 12.sp)
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton(onClick = { showSubUrlDialog = true }, modifier = Modifier.weight(1f)) {
                                 Text("遠端訂閱", fontSize = 12.sp)
@@ -329,7 +351,7 @@ fun SettingsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("關於 PandaTV Android", fontWeight = FontWeight.Bold)
-                        Text("版本：1.7.0（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
+                        Text("版本：1.7.1（支援 Android 8.0–16 / Android 11 完整相容）", fontSize = 12.sp)
                         Text("離線影片佔用：${formatBytes(downloadManager.totalStorageBytes())}", fontSize = 12.sp)
                     }
                 }

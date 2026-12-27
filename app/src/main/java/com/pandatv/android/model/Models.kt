@@ -106,14 +106,6 @@ data class AggregatedVideo(
     val sourceCount: Int get() = variants.size
 }
 
-enum class ExplorePlatform(val label: String) {
-    ALL("全部"),
-    NETFLIX("Netflix"),
-    DISNEY("Disney"),
-    HBO("HBO"),
-    HONGGUO("紅果")
-}
-
 enum class ExploreCategory(val label: String) {
     LATEST("最新上架"),
     ANIME("動漫"),

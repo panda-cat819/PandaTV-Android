@@ -143,7 +143,6 @@ fun HomeScreen(
         if (selectedSource != null) listOf(selectedSource) else activeSources
     }
 
-    var selectedPlatform by remember { mutableStateOf(ExplorePlatform.ALL) }
     var selectedCategory by remember { mutableStateOf(ExploreCategory.LATEST) }
     var selectedSort by remember { mutableStateOf(ExploreSortOrder.LATEST) }
     var showSourceMenu by remember { mutableStateOf(false) }
@@ -167,7 +166,6 @@ fun HomeScreen(
         try {
             val fetched = repository.cmsClient.fetchExplore(
                 sources = srcs,
-                platform = selectedPlatform,
                 category = selectedCategory,
                 sort = selectedSort,
                 page = 1
@@ -177,12 +175,12 @@ fun HomeScreen(
             bannerVideos = (withPosters.ifEmpty { fetched }).take(5)
         } catch (t: Throwable) {
             val label = selectedSource?.name ?: "全部資源"
-            errorMessage = "無法從 $label 載入「${selectedPlatform.label} · ${selectedCategory.label}」：${t.message}"
+            errorMessage = "無法從 $label 載入「${selectedCategory.label}」：${t.message}"
         }
         isLoading = false
     }
 
-    LaunchedEffect(selectedSource?.id, activeSources.size, selectedPlatform, selectedCategory, selectedSort) {
+    LaunchedEffect(selectedSource?.id, activeSources.size, selectedCategory, selectedSort) {
         loadInitial()
     }
 
@@ -374,26 +372,9 @@ fun HomeScreen(
                     }
                 }
             } else {
-                // Row 1: 主類 (全部 / Netflix / Disney / HBO / 紅果) + Row 2: 子類 (最新上架 / 動漫 / 電影 / 電視劇 / 綜藝) + Row 3: Sort
+                // Category Pills (最新上架 / 動漫 / 電影 / 電視劇 / 綜藝) + Sort Pills
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(ExplorePlatform.entries) { plat ->
-                                FilterChip(
-                                    selected = selectedPlatform == plat,
-                                    onClick = { selectedPlatform = plat },
-                                    label = {
-                                        Text(
-                                            plat.label,
-                                            fontWeight = if (selectedPlatform == plat) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    }
-                                )
-                            }
-                        }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -402,7 +383,7 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = selectedCategory == cat,
                                     onClick = { selectedCategory = cat },
-                                    label = { Text(cat.label, fontSize = 12.sp) }
+                                    label = { Text(cat.label) }
                                 )
                             }
                         }
@@ -484,7 +465,6 @@ fun HomeScreen(
                                             val batch = runCatching {
                                                 repository.cmsClient.fetchExplore(
                                                     sources = srcs,
-                                                    platform = selectedPlatform,
                                                     category = selectedCategory,
                                                     sort = selectedSort,
                                                     page = next

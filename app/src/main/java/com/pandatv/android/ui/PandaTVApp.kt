@@ -28,6 +28,7 @@ fun PandaTVApp(
     val activeDownloadCount = remember(downloads) { downloads.count { it.state != DownloadState.COMPLETED } }
 
     LaunchedEffect(Unit) {
+        repository.syncDailyPresetSources(force = false)
         if (repository.cloudSync.isSignedIn) {
             repository.cloudSync.syncAll(isInitialMerge = true)
         }

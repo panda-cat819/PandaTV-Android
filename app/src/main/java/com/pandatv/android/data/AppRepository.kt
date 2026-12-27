@@ -60,6 +60,18 @@ class AppRepository(context: Context) {
     val cmsClient = AppleCMSClient { _proxyPrefixURL.value }
     val cloudSync = CloudSyncManager(context, this)
 
+    private val _isSyncingDailyPreset = MutableStateFlow(false)
+    val isSyncingDailyPreset: StateFlow<Boolean> = _isSyncingDailyPreset.asStateFlow()
+
+    private val _lastDailyPresetSyncMs = MutableStateFlow(prefs.getLong("last_daily_preset_sync_ms", 0L))
+    val lastDailyPresetSyncMs: StateFlow<Long> = _lastDailyPresetSyncMs.asStateFlow()
+
+    private val dailyPresetSubId = "pandatv_daily_preset_erxuw196"
+    private val dailyPresetFeedUrls = listOf(
+        "https://raw.githubusercontent.com/erxuw196/libretv-sources/main/libretv-sources.json",
+        "https://cdn.jsdelivr.net/gh/erxuw196/libretv-sources@main/libretv-sources.json"
+    )
+
     init {
         loadAll()
         if (!prefs.getBoolean("seeded_v1_5", false)) {
@@ -71,6 +83,63 @@ class AppRepository(context: Context) {
         if (cleaned.size != _sources.value.size) {
             _sources.value = cleaned
             saveSources()
+        }
+    }
+
+    suspend fun syncDailyPresetSources(force: Boolean = false): Pair<Int, Int>? {
+        if (_isSyncingDailyPreset.value) return null
+        val now = System.currentTimeMillis()
+        if (!force && _lastDailyPresetSyncMs.value > 0L && (now - _lastDailyPresetSyncMs.value) < 86_400_000L && _sources.value.isNotEmpty()) {
+            return null
+        }
+        _isSyncingDailyPreset.value = true
+        try {
+            var rawText: String? = null
+            for (url in dailyPresetFeedUrls) {
+                val fetched = runCatching { cmsClient.fetchRawText(url) }.getOrNull()
+                if (!fetched.isNullOrBlank()) {
+                    rawText = fetched
+                    break
+                }
+            }
+            val body = rawText ?: return null
+            val parsed = runCatching { SourceParser.parseSourceJSON(body) }.getOrNull() ?: return null
+            val removedKeys = PresetSources.removedAdultURLs.map(::canonicalURLKey).toSet()
+
+            val seenVod = mutableSetOf<String>()
+            val cleanVod = parsed.vodSources.mapNotNull { src ->
+                val key = canonicalURLKey(src.apiURL)
+                if (src.isAdult || key in removedKeys) return@mapNotNull null
+                if (!seenVod.add(key)) return@mapNotNull null
+                src.copy(subscriptionID = dailyPresetSubId, isEnabled = true)
+            }
+            if (cleanVod.isEmpty()) return null
+
+            val seenLive = mutableSetOf<String>()
+            val cleanLive = parsed.liveSources.filter { seenLive.add(canonicalURLKey(it.url)) }
+
+            val legacyVodKeys = PresetSources.defaultVODSources.flatMap { it.allCandidateURLs.map(::canonicalURLKey) }.toSet()
+            val customVod = _sources.value.filter { src ->
+                val key = canonicalURLKey(src.apiURL)
+                src.subscriptionID != dailyPresetSubId && key !in legacyVodKeys && key !in seenVod
+            }
+            _sources.value = cleanVod + customVod
+
+            if (cleanLive.isNotEmpty()) {
+                val legacyLiveKeys = PresetSources.defaultLiveSources.map { canonicalURLKey(it.url) }.toSet()
+                val customLive = _liveSources.value.filter { live ->
+                    val key = canonicalURLKey(live.url)
+                    key !in legacyLiveKeys && key !in seenLive
+                }
+                _liveSources.value = cleanLive + customLive
+            }
+
+            _lastDailyPresetSyncMs.value = now
+            prefs.edit().putLong("last_daily_preset_sync_ms", now).apply()
+            saveSources()
+            return cleanVod.size to cleanLive.size
+        } finally {
+            _isSyncingDailyPreset.value = false
         }
     }
 

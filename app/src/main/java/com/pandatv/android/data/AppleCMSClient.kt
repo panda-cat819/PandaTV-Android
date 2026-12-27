@@ -4,7 +4,6 @@ import com.pandatv.android.model.AggregatedVideo
 import com.pandatv.android.model.CMSCategory
 import com.pandatv.android.model.Episode
 import com.pandatv.android.model.ExploreCategory
-import com.pandatv.android.model.ExplorePlatform
 import com.pandatv.android.model.ExploreSortOrder
 import com.pandatv.android.model.PlaySourceGroup
 import com.pandatv.android.model.VideoItem
@@ -140,7 +139,6 @@ class AppleCMSClient(
 
     suspend fun fetchExplore(
         sources: List<VideoSource>,
-        platform: ExplorePlatform,
         category: ExploreCategory,
         sort: ExploreSortOrder = ExploreSortOrder.LATEST,
         page: Int = 1
@@ -149,13 +147,13 @@ class AppleCMSClient(
         val targetSources = sources.take(6)
 
         val rawVideos = if (targetSources.size == 1) {
-            fetchByPlatformAndCategory(targetSources.first(), platform, category, sort, page)
+            fetchByCategory(targetSources.first(), category, sort, page)
         } else {
             coroutineScope {
                 targetSources.map { src ->
                     async(Dispatchers.IO) {
                         runCatching {
-                            fetchByPlatformAndCategory(src, platform, category, sort, page)
+                            fetchByCategory(src, category, sort, page)
                         }.getOrDefault(emptyList())
                     }
                 }.awaitAll().flatten()
@@ -164,95 +162,29 @@ class AppleCMSClient(
         return sortAggregated(aggregate(rawVideos), sort)
     }
 
-    suspend fun fetchByPlatformAndCategory(
+    suspend fun fetchByCategory(
         source: VideoSource,
-        platform: ExplorePlatform,
         category: ExploreCategory,
         sort: ExploreSortOrder = ExploreSortOrder.LATEST,
         page: Int = 1
     ): List<VideoItem> {
-        val fetched = if (platform == ExplorePlatform.ALL) {
-            if (category == ExploreCategory.LATEST) {
-                val raw = fetchLatest(source, page = page, sort = sort)
-                val filtered = raw.filter { isAllowedInLatest(it) }.toMutableList()
-                if (filtered.size < 8) {
-                    val nextRaw = runCatching { fetchLatest(source, page = page + 1, sort = sort) }.getOrDefault(emptyList())
-                    val seen = filtered.map { it.id }.toMutableSet()
-                    for (item in nextRaw) {
-                        if (isAllowedInLatest(item) && seen.add(item.id)) {
-                            filtered.add(item)
-                        }
+        val fetched = if (category == ExploreCategory.LATEST) {
+            val raw = fetchLatest(source, page = page, sort = sort)
+            val filtered = raw.filter { isAllowedInLatest(it) }.toMutableList()
+            if (filtered.size < 8) {
+                val nextRaw = runCatching { fetchLatest(source, page = page + 1, sort = sort) }.getOrDefault(emptyList())
+                val seen = filtered.map { it.id }.toMutableSet()
+                for (item in nextRaw) {
+                    if (isAllowedInLatest(item) && seen.add(item.id)) {
+                        filtered.add(item)
                     }
                 }
-                filtered
-            } else {
-                fetchFilteredCategory(source, category, sort, page)
             }
+            filtered
         } else {
-            fetchPlatformVideos(source, platform, category, sort, page)
+            fetchFilteredCategory(source, category, sort, page)
         }
         return sortVideos(fetched, sort)
-    }
-
-    private suspend fun fetchPlatformVideos(
-        source: VideoSource,
-        platform: ExplorePlatform,
-        subCategory: ExploreCategory,
-        sort: ExploreSortOrder,
-        page: Int
-    ): List<VideoItem> {
-        val allCats = fetchCategories(source)
-        val platformMatched = allCats.filter { matchesPlatformKeyword(it.name, platform) }
-
-        if (platformMatched.isNotEmpty()) {
-            val targetIDs = platformMatched.take(3).map { it.id }
-            val combined = coroutineScope {
-                targetIDs.map { tid ->
-                    async(Dispatchers.IO) {
-                        runCatching { fetchLatest(source, page = page, typeID = tid, sort = sort) }.getOrDefault(emptyList())
-                    }
-                }.awaitAll().flatten().distinctBy { it.id }
-            }
-            if (combined.isNotEmpty()) {
-                return applySubCategoryFilter(combined, subCategory)
-            }
-        }
-
-        val keywords = platformSearchKeywords(platform, subCategory, page)
-        if (keywords.isNotEmpty()) {
-            val searched = coroutineScope {
-                keywords.map { kw ->
-                    async(Dispatchers.IO) {
-                        runCatching { search(source, kw, page = 1) }.getOrDefault(emptyList())
-                    }
-                }.awaitAll().flatten().distinctBy { it.title.trim().lowercase() }
-            }
-            if (searched.isNotEmpty()) {
-                return applySubCategoryFilter(searched, subCategory)
-            }
-        }
-
-        val fallbackCat = if (subCategory == ExploreCategory.LATEST) {
-            if (platform == ExplorePlatform.DISNEY) ExploreCategory.ANIME else ExploreCategory.DRAMA
-        } else subCategory
-        val relatedMatches = allCats.filter { matchesKeyword(it.name, fallbackCat) }
-        val preferredSub = relatedMatches.firstOrNull {
-            it.name.contains("欧美") || it.name.contains("歐美") || it.name.contains("美剧") || it.name.contains("短剧")
-        } ?: relatedMatches.firstOrNull()
-        if (preferredSub != null) {
-            val videos = runCatching { fetchLatest(source, page = page, typeID = preferredSub.id, sort = sort) }.getOrDefault(emptyList())
-            if (videos.isNotEmpty()) return videos
-        }
-        return emptyList()
-    }
-
-    private fun applySubCategoryFilter(items: List<VideoItem>, subCategory: ExploreCategory): List<VideoItem> {
-        val filtered = if (subCategory == ExploreCategory.LATEST) {
-            items.filter { isAllowedInLatest(it) }
-        } else {
-            items.filter { matchesKeyword(it.category.orEmpty(), subCategory) }
-        }
-        return filtered.ifEmpty { items }
     }
 
     private suspend fun fetchFilteredCategory(
@@ -285,53 +217,6 @@ class AppleCMSClient(
         val fallback = fetchLatest(source, page = page, sort = sort)
         val filtered = fallback.filter { matchesKeyword(it.category.orEmpty(), category) }
         return filtered.ifEmpty { fallback }
-    }
-
-    private fun platformSearchKeywords(platform: ExplorePlatform, subCategory: ExploreCategory, page: Int): List<String> = when (platform) {
-        ExplorePlatform.NETFLIX -> when {
-            subCategory == ExploreCategory.ANIME && page == 1 -> listOf("赛博朋克", "恶魔城", "刃牙", "终末的女武神", "鬼武者", "冥王")
-            subCategory == ExploreCategory.MOVIE && page == 1 -> listOf("红色通缉令", "惊天营救", "灰影人", "不要抬头", "利刃出鞘", "爱尔兰人")
-            subCategory == ExploreCategory.VARIETY && page == 1 -> listOf("体能之巅", "黑白大厨", "单身即地狱", "魔鬼的计谋", "璀璨帝国")
-            page == 1 -> listOf("Netflix", "奈飞", "鱿鱼游戏", "怪奇物语", "黑镜", "猎魔人")
-            page == 2 -> listOf("星期三", "纸钞屋", "王冠", "三体", "黑暗荣耀", "海贼王")
-            else -> emptyList()
-        }
-        ExplorePlatform.DISNEY -> when {
-            subCategory == ExploreCategory.ANIME && page == 1 -> listOf("疯狂动物城", "冰雪奇缘", "头脑特工队", "寻梦环游记", "玩具总动员", "超能陆战队")
-            subCategory == ExploreCategory.MOVIE && page == 1 -> listOf("复仇者联盟", "阿凡达", "加勒比海盗", "银河护卫队", "死侍", "漫威")
-            subCategory == ExploreCategory.DRAMA && page == 1 -> listOf("曼达洛人", "洛基", "幕府将军", "超异能族", "熊家餐馆", "星球大战")
-            subCategory == ExploreCategory.VARIETY && page == 1 -> listOf("迪士尼", "国家地理", "米老鼠", "皮克斯")
-            page == 1 -> listOf("迪士尼", "Disney", "漫威", "皮克斯", "复仇者", "疯狂动物城")
-            page == 2 -> listOf("冰雪奇缘", "星球大战", "玩具总动员", "加勒比海盗", "阿凡达", "头脑特工队")
-            else -> emptyList()
-        }
-        ExplorePlatform.HBO -> when {
-            subCategory == ExploreCategory.MOVIE && page == 1 -> listOf("沙丘", "蝙蝠侠", "小丑", "黑客帝国", "指环王", "哈利波特")
-            subCategory == ExploreCategory.ANIME && page == 1 -> listOf("瑞克和莫蒂", "哈莉奎茵", "蝙蝠侠", "正义联盟", "探险活宝")
-            subCategory == ExploreCategory.VARIETY && page == 1 -> listOf("上周今夜秀", "HBO", "脱口秀", "纪录片")
-            page == 1 -> listOf("HBO", "权力的游戏", "龙之家族", "最后生还者", "白莲花", "真探")
-            page == 2 -> listOf("西部世界", "继承之战", "亢奋", "企鹅人", "黑道家族", "切尔诺贝利")
-            else -> emptyList()
-        }
-        ExplorePlatform.HONGGUO -> when (page) {
-            1 -> listOf("红果", "短剧", "霸总", "闪婚", "重生", "战神")
-            2 -> listOf("甜宠", "逆袭", "穿越", "古装", "豪门", "神医")
-            else -> emptyList()
-        }
-        ExplorePlatform.ALL -> emptyList()
-    }
-
-    private fun matchesPlatformKeyword(name: String, platform: ExplorePlatform): Boolean {
-        val t = name.trim()
-        if (t.isEmpty()) return false
-        val lower = t.lowercase()
-        return when (platform) {
-            ExplorePlatform.ALL -> true
-            ExplorePlatform.NETFLIX -> listOf("netflix", "奈飞", "奈飛", "网飞", "網飛").any { lower.contains(it) }
-            ExplorePlatform.DISNEY -> listOf("disney", "迪士尼", "迪斯尼", "皮克斯", "漫威").any { lower.contains(it) }
-            ExplorePlatform.HBO -> listOf("hbo", "hbomax").any { lower.contains(it) }
-            ExplorePlatform.HONGGUO -> listOf("红果", "紅果", "短剧", "短劇", "爽文短剧", "爽文短劇", "微短剧", "微短劇", "反转爽剧", "女频恋爱", "脑洞悬疑", "现代都市", "古装仙侠", "重生民国").any { t.contains(it) }
-        }
     }
 
     suspend fun fetchDetail(source: VideoSource, vodID: String): VideoItem? {
