@@ -49,7 +49,7 @@ sealed class PlayerRequest {
     data class Live(val channel: LiveChannel) : PlayerRequest()
 }
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     request: PlayerRequest,
@@ -280,7 +280,6 @@ fun PlayerScreen(
             .background(if (isLandscape) Color.Black else MaterialTheme.colorScheme.background)
     ) {
         if (!isLandscape) {
-            @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
                 title = {
                     Text(topTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
