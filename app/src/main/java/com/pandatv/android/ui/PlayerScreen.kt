@@ -44,6 +44,7 @@ import com.pandatv.android.data.AppRepository
 import com.pandatv.android.data.OfflineDownloadManager
 import com.pandatv.android.model.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 sealed class PlayerRequest {
@@ -64,8 +65,10 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val config = LocalConfiguration.current
-    var isManualFullscreen by remember { mutableStateOf(false) }
-    val isFullscreen = isManualFullscreen || config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isTablet = config.smallestScreenWidthDp >= 600
+    var isFullscreen by remember { mutableStateOf(false) }
+    var userDismissedLandscapeFullscreen by remember { mutableStateOf(false) }
+    val uiScope = rememberCoroutineScope()
 
     val resizeModes = remember {
         listOf(
@@ -76,16 +79,41 @@ fun PlayerScreen(
     }
     var resizeModeIdx by remember { mutableIntStateOf(0) }
 
-    fun toggleFullscreen(enter: Boolean) {
-        isManualFullscreen = enter
-        activity?.requestedOrientation = if (enter) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    LaunchedEffect(config.orientation) {
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            if (!isTablet && !userDismissedLandscapeFullscreen) {
+                isFullscreen = true
+            }
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            userDismissedLandscapeFullscreen = false
+            isFullscreen = false
         }
     }
 
-    // Pressing hardware Back in fullscreen exits fullscreen first instead of leaving the player
+    fun toggleFullscreen(enter: Boolean) {
+        isFullscreen = enter
+        if (enter) {
+            userDismissedLandscapeFullscreen = false
+            if (!isTablet) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
+        } else {
+            userDismissedLandscapeFullscreen = true
+            if (!isTablet) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                uiScope.launch {
+                    delay(1500)
+                    if (!isFullscreen) {
+                        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
+            } else {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    // Pressing hardware/gesture Back in fullscreen ALWAYS exits fullscreen first on both phones & tablets
     BackHandler(enabled = isFullscreen) {
         toggleFullscreen(false)
     }
@@ -159,11 +187,8 @@ fun PlayerScreen(
             }
             is PlayerRequest.OfflinePlaylist -> {
                 val ep = request.episodes.getOrNull(currentIndex) ?: return
-                repository.recordShowProgress(
-                    showTitle = ep.videoTitle,
-                    groupName = "",
-                    episodeIndex = ep.episodeIndex,
-                    episodeTitle = ep.episodeTitle,
+                repository.recordOfflineProgress(
+                    item = ep,
                     positionSeconds = posSec,
                     durationSeconds = durSec
                 )
@@ -350,6 +375,32 @@ fun PlayerScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (isFullscreen) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { toggleFullscreen(false) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "退出全螢幕",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("退出全螢幕", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
 
             if (isPlayingOffline && !isFullscreen) {
                 Surface(

@@ -342,23 +342,42 @@ fun HomeScreen(
                             Text("繼續觀看", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = { repository.clearHistory() }) {
-                                Text("清除", fontSize = 12.sp)
+                                Text("清除全部", fontSize = 12.sp)
                             }
                         }
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(history.take(10), key = { it.id }) { item ->
+                            items(history.take(20), key = { it.id }) { item ->
                                 Column(
-                                    modifier = Modifier.width(108.dp).clickable { onResumeHistory(item) },
+                                    modifier = Modifier.width(108.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    VideoPosterCard(
-                                        video = item.video,
-                                        onClick = { onResumeHistory(item) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        VideoPosterCard(
+                                            video = item.video,
+                                            onClick = { onResumeHistory(item) },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Surface(
+                                            color = Color.Black.copy(alpha = 0.68f),
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .clickable { repository.removeHistoryItem(item) }
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = "刪除此紀錄",
+                                                tint = Color.White,
+                                                modifier = Modifier.padding(3.dp)
+                                            )
+                                        }
+                                    }
                                     LinearProgressIndicator(
                                         progress = { item.progressRatio },
                                         modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))

@@ -118,14 +118,22 @@ fun PandaTVApp(
                         backStack.add(OverlayRoute.Detail(video, variants))
                     },
                     onResumeHistory = { item ->
-                        val hasLiveSource = repository.activeSources().any { it.id == item.video.sourceID }
-                        val grp = item.video.playGroups.firstOrNull { it.name == item.groupName }
-                            ?: item.video.preferredPlayGroup
-                        if (hasLiveSource && grp != null) {
-                            val idx = item.episodeIndex.coerceIn(0, grp.episodes.lastIndex)
-                            backStack.add(OverlayRoute.Player(PlayerRequest.Online(item.video, grp, idx)))
+                        val localEps = downloadManager.items.value
+                            .filter { it.state == DownloadState.COMPLETED && it.videoTitle.trim().equals(item.video.title.trim(), ignoreCase = true) }
+                            .sortedBy { it.episodeIndex }
+                        if (item.video.sourceID == "offline" && localEps.isNotEmpty()) {
+                            val idx = localEps.indexOfFirst { it.episodeIndex == item.episodeIndex }.takeIf { it >= 0 } ?: 0
+                            backStack.add(OverlayRoute.Player(PlayerRequest.OfflinePlaylist(localEps, idx)))
                         } else {
-                            backStack.add(OverlayRoute.Detail(item.video, listOf(item.video)))
+                            val hasLiveSource = repository.activeSources().any { it.id == item.video.sourceID }
+                            val grp = item.video.playGroups.firstOrNull { it.name == item.groupName }
+                                ?: item.video.preferredPlayGroup
+                            if (hasLiveSource && grp != null) {
+                                val idx = item.episodeIndex.coerceIn(0, grp.episodes.lastIndex)
+                                backStack.add(OverlayRoute.Player(PlayerRequest.Online(item.video, grp, idx)))
+                            } else {
+                                backStack.add(OverlayRoute.Detail(item.video, listOf(item.video)))
+                            }
                         }
                     },
                     onOpenSettings = { selectedTab = 4 }
